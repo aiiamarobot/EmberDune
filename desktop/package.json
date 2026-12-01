@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "description": "Portable Windows desktop wrapper for Emberdune Chronicles",
+  "author": "Emberdune Chronicles",
+  "license": "MIT",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
@@ -19,6 +21,7 @@
       "app/**/*"
     ],
     "win": {
+      "signAndEditExecutable": false,
       "target": [
         {
           "target": "portable",

@@ -14,13 +14,13 @@ function run(cmd, cwd = rootDir) {
   execSync(cmd, { cwd, stdio: 'inherit' });
 }
 
-if (!fs.existsSync(path.join(rootDir, 'node_modules'))) {
+if (!fs.existsSync(path.join(rootDir, 'node_modules', 'vite-plugin-singlefile'))) {
   run('npm install');
 }
 
 run('npm run build:offline');
 
-if (!fs.existsSync(desktopNodeModules)) {
+if (!fs.existsSync(path.join(desktopNodeModules, 'electron-builder'))) {
   console.log('\nInstalling desktop packager dependencies (one-time setup)...');
   run('npm install', desktopDir);
 }
