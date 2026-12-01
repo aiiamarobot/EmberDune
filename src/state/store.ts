@@ -140,6 +140,7 @@ export function createInitialRuntime(): RuntimeState {
     skillCooldowns: {},
     combo: freshCombo(),
     playerAttackTimer: 0,
+    pendingCast: null,
     playerAnim: {
       state: 'idle',
       timer: 0,

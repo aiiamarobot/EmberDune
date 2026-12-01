@@ -1,0 +1,35 @@
+{
+  "name": "emberdune-chronicles-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portable Windows desktop wrapper for Emberdune Chronicles",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.emberdune.chronicles",
+    "productName": "Emberdune Chronicles",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "app/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  }
+}

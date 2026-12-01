@@ -40,8 +40,10 @@ import {
   territoryBossUnlocked,
 } from '../state/store';
 import type {
+  CastTier,
   ClassConfig,
   EnemyEntity,
+  HeroPoseKind,
   PlayerStats,
   QuestReward,
   RoamEnemy,
@@ -63,6 +65,16 @@ export interface CombatDamageResult {
 export interface CombatWorldBridge {
   isPlayerDead(): boolean;
   hasLiveTargets(): boolean;
+  beginSkillWindup(opts: {
+    skillId: string;
+    skillName: string;
+    vfxType: string;
+    duration: number;
+    tier: CastTier;
+    twistKind?: 'awakening' | 'succession';
+    color: string;
+  }): HeroPoseKind;
+  cancelSkillWindup(): void;
   dealDamageToEnemies(
     mult: number,
     isCritRoll: number,
@@ -72,6 +84,8 @@ export interface CombatWorldBridge {
       dpShred?: number;
       dpShredDur?: number;
       vfxType?: string;
+      skillId?: string;
+      isSkill?: boolean;
     },
   ): CombatDamageResult;
   triggerVfx(typeOrCtx: string | VfxCastContext, color?: string): void;
@@ -89,6 +103,8 @@ export interface CombatWorldBridge {
 let worldBridge: CombatWorldBridge = {
   isPlayerDead: () => false,
   hasLiveTargets: () => false,
+  beginSkillWindup: () => 'cleave',
+  cancelSkillWindup: () => {},
   dealDamageToEnemies: () => ({ primary: null, hadCrit: false, kills: 0 }),
   triggerVfx: () => {},
   spawnFloatingText: () => {},
@@ -416,6 +432,36 @@ export function isSkillReadyToCast(sk: SkillConfig): boolean {
   return (runtime.skillCooldowns[sk.id] || 0) <= 0;
 }
 
+function resolveSkillWindup(
+  effSk: SkillConfig,
+  comboStep: number,
+  spd: number,
+): { duration: number; tier: CastTier } {
+  let tier: CastTier = 'opener';
+  let base = 0.25;
+  if (effSk.isAwakening || effSk.twistKind === 'awakening') {
+    tier = 'awakening';
+    base = 0.56;
+  } else if (comboStep >= 3 || effSk.twistKind === 'succession') {
+    tier = 'finisher';
+    base = 0.44;
+  } else if (comboStep === 2 || effSk.aoe) {
+    tier = 'combo';
+    base = 0.34;
+  }
+
+  const minFloor =
+    tier === 'awakening'
+      ? 0.26
+      : tier === 'finisher'
+        ? 0.21
+        : tier === 'combo'
+          ? 0.17
+          : 0.14;
+  const duration = Math.max(minFloor, base / (1 + Math.max(0, spd) * 0.75));
+  return { duration, tier };
+}
+
 export function executeSkillCast(
   sk: SkillConfig,
   comboStep: number,
@@ -429,28 +475,27 @@ export function executeSkillCast(
   const chainBonus = FLOW_COMBO_MULTS[Math.min(3, comboStep)] || 1.0;
 
   const totalMult = (effSk.mult + (hasFlow ? sk.flow.extraMult : 0)) * rankMult * chainBonus;
-
   const baseCrit = pStats.crit + (effSk.bonusCrit || 0) + (hasFlow && sk.flow.bonusCrit ? sk.flow.bonusCrit : 0);
   const isAoe = !!(effSk.aoe || (hasFlow && sk.flow.aoe));
   const useAap = !!effSk.useAap || sk.isAwakening;
-
   const dpShred = effSk.dpShred || (hasFlow && sk.flow.dpShred ? sk.flow.dpShred : 0);
   const dpShredDur = effSk.dpShredDur || (hasFlow && sk.flow.dpShredDur ? sk.flow.dpShredDur : 0);
-
   const healPct = (effSk.healPct || 0) + (hasFlow && sk.flow.healPct ? sk.flow.healPct : 0);
-  if (healPct > 0) {
-    const healAmt = Math.round(pStats.hp * healPct);
-    runtime.playerHp = Math.min(pStats.hp, runtime.playerHp + healAmt);
-    const pos = worldBridge.getPlayerScreenPos();
-    worldBridge.spawnFloatingText(pos.x, pos.y - 10, `+${healAmt}`, '#34d399', 14);
-  }
-
   const buffSpd = Math.max(effSk.buffSpd || 0, hasFlow && sk.flow.buffSpd ? sk.flow.buffSpd : 0);
   const buffSpdDur = Math.max(effSk.buffSpdDur || 0, hasFlow && sk.flow.buffSpdDur ? sk.flow.buffSpdDur : 0);
-  if (buffSpd > 0 && buffSpdDur > 0) {
-    runtime.playerBuffs.spdBonus = Math.max(runtime.playerBuffs.spdBonus, buffSpd);
-    runtime.playerBuffs.spdTimer = Math.max(runtime.playerBuffs.spdTimer, buffSpdDur);
-  }
+
+  const { duration, tier } = resolveSkillWindup(effSk, comboStep, pStats.spd);
+  const vfxType = effSk.vfx || 'slash';
+  const vfxColor = effSk.useAap || effSk.isAwakening ? '#fbbf24' : cls.accentHex;
+  const poseKind = worldBridge.beginSkillWindup({
+    skillId: sk.id,
+    skillName: effSk.name,
+    vfxType,
+    duration,
+    tier,
+    twistKind: effSk.twistKind,
+    color: vfxColor,
+  });
 
   runtime.skillCooldowns[sk.id] = sk.cd;
   runtime.combo.seqKey = sk.seqKey;
@@ -460,31 +505,96 @@ export function executeSkillCast(
   runtime.combo.lastCastStep = comboStep;
   runtime.combo.lastCastTime = Date.now();
 
-  if (gameState.classId === 'striker' && sk.seqKey === 'awakening') {
+  runtime.pendingCast = {
+    skill: sk,
+    effSkill: effSk,
+    comboStep,
+    classId: gameState.classId,
+    poseKind,
+    totalWindup: duration,
+    remainingWindup: duration,
+    tier,
+    accentHex: vfxColor,
+    hasFlow,
+    useAap,
+    isAoe,
+    totalMult,
+    baseCrit,
+    dpShred,
+    dpShredDur,
+    healPct,
+    buffSpd,
+    buffSpdDur,
+  };
+
+  runtime.playerAnim.state = 'windup';
+  runtime.playerAnim.timer = duration;
+
+  EmberEvents.emit('skill:windup', {
+    skill: effSk,
+    classId: gameState.classId,
+    poseKind,
+    duration,
+    tier,
+    color: vfxColor,
+  });
+}
+
+function commitPendingSkillCast(pStats: PlayerStats): void {
+  const cast = runtime.pendingCast;
+  if (!cast) return;
+  runtime.pendingCast = null;
+
+  const { skill: sk, effSkill: effSk, comboStep } = cast;
+
+  if (cast.healPct > 0) {
+    const healAmt = Math.round(pStats.hp * cast.healPct);
+    runtime.playerHp = Math.min(pStats.hp, runtime.playerHp + healAmt);
+    const pos = worldBridge.getPlayerScreenPos();
+    worldBridge.spawnFloatingText(pos.x, pos.y - 10, `+${healAmt}`, '#34d399', 14);
+  }
+
+  if (cast.buffSpd > 0 && cast.buffSpdDur > 0) {
+    runtime.playerBuffs.spdBonus = Math.max(runtime.playerBuffs.spdBonus, cast.buffSpd);
+    runtime.playerBuffs.spdTimer = Math.max(runtime.playerBuffs.spdTimer, cast.buffSpdDur);
+  }
+
+  if (cast.classId === 'striker' && sk.seqKey === 'awakening') {
     runtime.playerAnim.echoTimer = Math.max(runtime.playerAnim.echoTimer, 2.2);
   }
 
   runtime.playerAnim.state = 'attack';
-  runtime.playerAnim.timer = 0.3;
+  runtime.playerAnim.timer =
+    cast.tier === 'awakening'
+      ? 0.56
+      : cast.tier === 'finisher'
+        ? 0.48
+        : cast.tier === 'combo'
+          ? 0.42
+          : 0.36;
 
   const vfxType = effSk.vfx || 'slash';
-  const vfxColor = effSk.useAap ? '#fbbf24' : cls.accentHex;
+  const vfxColor = cast.accentHex;
 
-  const res = worldBridge.dealDamageToEnemies(totalMult, baseCrit, isAoe, {
-    useAap,
-    dpShred,
-    dpShredDur,
+  const res = worldBridge.dealDamageToEnemies(cast.totalMult, cast.baseCrit, cast.isAoe, {
+    useAap: cast.useAap,
+    dpShred: cast.dpShred,
+    dpShredDur: cast.dpShredDur,
     vfxType,
+    skillId: sk.id,
+    isSkill: true,
   });
 
   worldBridge.triggerVfx({
     type: vfxType,
     color: vfxColor,
     skillId: sk.id,
-    classId: gameState.classId,
-    isAoe,
-    useAap,
-    hasFlow,
+    skillName: effSk.name,
+    castTier: cast.tier,
+    classId: cast.classId,
+    isAoe: cast.isAoe,
+    useAap: cast.useAap,
+    hasFlow: cast.hasFlow,
     twistKind: effSk.twistKind,
     chainCount: runtime.combo.chainCount,
     step: sk.step,
@@ -494,16 +604,19 @@ export function executeSkillCast(
     targets: res.targets,
   });
 
-  if (res.hadCrit && (effSk.isAwakening || comboStep >= 2)) {
-    runtime.playerAnim.hitStop = Math.max(runtime.playerAnim.hitStop, 0.042);
-    runtime.screenShake = Math.max(runtime.screenShake, effSk.isAwakening ? 0.35 : 0.22);
+  if (cast.tier === 'awakening') {
+    runtime.playerAnim.hitStop = Math.max(runtime.playerAnim.hitStop, res.hadCrit ? 0.052 : 0.036);
+    runtime.screenShake = Math.max(runtime.screenShake, res.hadCrit ? 0.42 : 0.28);
+  } else if (cast.tier === 'finisher' || (res.hadCrit && comboStep >= 2)) {
+    runtime.playerAnim.hitStop = Math.max(runtime.playerAnim.hitStop, res.hadCrit ? 0.044 : 0.026);
+    runtime.screenShake = Math.max(runtime.screenShake, res.hadCrit ? 0.28 : 0.16);
   }
 
   EmberEvents.emit('skill:cast', {
     skill: effSk,
-    hasFlow,
+    hasFlow: cast.hasFlow,
     chainCount: runtime.combo.chainCount,
-    classId: gameState.classId,
+    classId: cast.classId,
   });
 
   EmberEvents.emit('combat:attack', {
@@ -514,7 +627,7 @@ export function executeSkillCast(
     hadCrit: res.hadCrit,
   });
 
-  runtime.playerAttackTimer = Math.max(0.28, 0.62 / (1 + pStats.spd));
+  runtime.playerAttackTimer = Math.max(0.24, 0.44 / (1 + pStats.spd));
 }
 
 export function runCombatStep(dt: number): void {
@@ -533,7 +646,9 @@ export function runCombatStep(dt: number): void {
   }
   if (runtime.playerAnim.timer > 0) {
     runtime.playerAnim.timer = Math.max(0, runtime.playerAnim.timer - dt);
-    if (runtime.playerAnim.timer <= 0) runtime.playerAnim.state = 'idle';
+    if (runtime.playerAnim.timer <= 0 && !runtime.pendingCast) {
+      runtime.playerAnim.state = 'idle';
+    }
   }
   if (runtime.playerAnim.echoTimer > 0) {
     runtime.playerAnim.echoTimer = Math.max(0, runtime.playerAnim.echoTimer - dt);
@@ -549,11 +664,26 @@ export function runCombatStep(dt: number): void {
     }
   }
 
-  if (worldBridge.isPlayerDead()) return;
+  if (worldBridge.isPlayerDead()) {
+    if (runtime.pendingCast) {
+      runtime.pendingCast = null;
+      worldBridge.cancelSkillWindup();
+    }
+    return;
+  }
 
   // Passive HP regen
   if (runtime.playerHp < pStats.hp) {
     runtime.playerHp = Math.min(pStats.hp, runtime.playerHp + pStats.hp * pStats.hpRegen * dt);
+  }
+
+  // Finish active skill wind-up before releasing damage & VFX
+  if (runtime.pendingCast) {
+    runtime.pendingCast.remainingWindup -= dt;
+    if (runtime.pendingCast.remainingWindup <= 0) {
+      commitPendingSkillCast(pStats);
+    }
+    return;
   }
 
   runtime.playerAttackTimer -= dt;
@@ -720,6 +850,8 @@ export function resetClassSkillsFree(): void {
   Object.keys(gameState.passives || {}).forEach((pid) => {
     gameState.passives[pid] = 0;
   });
+  runtime.pendingCast = null;
+  worldBridge.cancelSkillWindup();
   runtime.combo = freshCombo();
   syncAvailableSp();
   saveGame(true);

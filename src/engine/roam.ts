@@ -21,9 +21,11 @@ import {
   territoryBossUnlocked,
 } from '../state/store';
 import type {
+  CastTier,
   ClassId,
   EnemyProjKind,
   EnemyRole,
+  HeroPoseKind,
   RoamBossState,
   RoamDmg,
   RoamEnemy,
@@ -31,6 +33,7 @@ import type {
   RoamPickup,
   RoamPlayer,
   RoamProj,
+  RoamSkillCallout,
   RoamVfx,
   SpotEnemyDef,
   VfxCastContext,
@@ -67,6 +70,7 @@ import {
 } from './biomeArt';
 import {
   collectVfxActorDrawables,
+  drawHeroSkillSmear,
   drawVfxAerialPass,
   drawVfxGroundPass,
   spawnRichVfx,
@@ -105,6 +109,15 @@ interface RoamState {
   vfxs: RoamVfx[];
   particles: VfxParticle[];
   dmgs: RoamDmg[];
+  callouts: RoamSkillCallout[];
+  skillTrail: {
+    remaining: number;
+    timer: number;
+    interval: number;
+    color: string;
+    poseKind: HeroPoseKind;
+    tier: CastTier;
+  } | null;
   projectiles: RoamProj[];
   nextId: number;
   deadT: number;
@@ -154,6 +167,8 @@ const R: RoamState = {
   vfxs: [],
   particles: [],
   dmgs: [],
+  callouts: [],
+  skillTrail: null,
   projectiles: [],
   nextId: 1,
   deadT: 0,
@@ -183,6 +198,11 @@ const R: RoamState = {
     atkT: 0,
     atkDur: 0.28,
     poseKind: 'idle',
+    isSkillRelease: false,
+    castReleaseT: 0,
+    castReleaseDur: 0.18,
+    castReleaseColor: '#fbbf24',
+    castReleaseTier: 'opener',
     dodgeT: 0,
     recoilT: 0,
     hitFlash: 0,
@@ -294,6 +314,34 @@ function addFloat(wx: number, wy: number, text: string, color: string, size = 13
   });
 }
 
+function addCallout(
+  wx: number,
+  wy: number,
+  text: string,
+  color: string,
+  borderColor: string,
+  tier: CastTier,
+): void {
+  // Keep callout stack uncluttered above the hero
+  if (R.callouts.length >= 2) {
+    R.callouts.shift();
+  }
+  for (const prev of R.callouts) {
+    prev.y -= 18;
+  }
+  const dur = tier === 'awakening' ? 1.15 : tier === 'finisher' ? 1.0 : 0.85;
+  R.callouts.push({
+    x: wx,
+    y: wy - 56,
+    text,
+    color,
+    borderColor,
+    tier,
+    t: 0,
+    dur,
+  });
+}
+
 function addVfx(type: string, x: number, y: number, color: string, dir = 1, dur = 0.48): void {
   const cls = CLASSES_CONFIG[gameState.classId];
   spawnRichVfx(
@@ -318,30 +366,52 @@ function triggerSkillVfx(typeOrCtx: string | VfxCastContext, color?: string): vo
   const cls = CLASSES_CONFIG[gameState.classId];
   if (typeof typeOrCtx !== 'string') {
     const pose = resolveHeroPose(gameState.classId, typeOrCtx.skillId, typeOrCtx.type);
-    const dur = resolveHeroAtkDur(pose, typeOrCtx.twistKind);
+    const tier: CastTier =
+      typeOrCtx.castTier ||
+      (typeOrCtx.twistKind === 'awakening' || typeOrCtx.useAap
+        ? 'awakening'
+        : (typeOrCtx.step ?? 0) >= 3
+          ? 'finisher'
+          : (typeOrCtx.step ?? 0) === 2 || typeOrCtx.isAoe
+            ? 'combo'
+            : 'opener');
+    const dur = resolveHeroAtkDur(pose, typeOrCtx.twistKind, tier, false);
     R.p.poseKind = pose;
     R.p.atkDur = dur;
     R.p.atkT = dur;
+    R.p.isSkillRelease = true;
+    R.p.castReleaseDur = 0.22;
+    R.p.castReleaseT = 0.22;
+    R.p.castReleaseColor = typeOrCtx.color;
+    R.p.castReleaseTier = tier;
 
-    if (
-      pose === 'beast_lunge' ||
-      pose === 'vanish_drop' ||
-      pose === 'evasive_fan' ||
-      pose === 'iaijutsu_draw' ||
-      pose === 'whirlwind' ||
-      pose === 'uppercut_kick'
-    ) {
-      R.p.afterimages.push({
-        x: R.p.x - R.p.face * 10,
-        y: R.p.y,
-        face: R.p.face,
-        a: 0.65,
-        phase: R.p.phase,
-        color: cls.accentHex,
-        poseKind: pose,
-        atkProgress: 0.35,
-      });
-    }
+    const trailCount =
+      tier === 'awakening' ? 4 : tier === 'finisher' ? 3 : tier === 'combo' ? 2 : 1;
+    R.p.afterimages.push({
+      x: R.p.x - R.p.face * 8,
+      y: R.p.y,
+      face: R.p.face,
+      a: 0.78,
+      phase: R.p.phase,
+      color: typeOrCtx.color || cls.accentHex,
+      poseKind: pose,
+      atkProgress: 0.12,
+      isSkillRelease: true,
+    });
+    R.skillTrail =
+      trailCount > 1
+        ? {
+            remaining: trailCount - 1,
+            timer: 0.042,
+            interval: 0.042,
+            color: typeOrCtx.color || cls.accentHex,
+            poseKind: pose,
+            tier,
+          }
+        : null;
+  } else {
+    R.p.isSkillRelease = false;
+    R.skillTrail = null;
   }
   spawnRichVfx(R, typeOrCtx, color, {
     playerX: R.p.x,
@@ -664,6 +734,12 @@ function onPlayerKilled(mob: RoamEnemy): void {
   R.p.wp = null;
   R.p.vx = 0;
   R.p.vy = 0;
+  R.p.atkT = 0;
+  R.p.isSkillRelease = false;
+  R.p.castReleaseT = 0;
+  R.p.poseKind = 'idle';
+  R.skillTrail = null;
+  runtime.pendingCast = null;
   runtime.playerHp = 0;
   addFloat(R.p.x, R.p.y - 18, "Elion's Tear...", '#f87171', 15);
   EmberEvents.emit('log:added', {
@@ -733,6 +809,8 @@ function dealDamage(
     dpShred?: number;
     dpShredDur?: number;
     vfxType?: string;
+    skillId?: string;
+    isSkill?: boolean;
   } = {},
 ): { primary: RoamEnemy | null; targets: VfxCastTarget[]; hadCrit: boolean; kills: number } {
   const pStats = calculatePlayerStats();
@@ -750,9 +828,15 @@ function dealDamage(
   let primary = inRange.find((m) => m.id === R.p.targetId) || inRange[0];
   R.p.targetId = primary.id;
   R.p.face = primary.x >= R.p.x ? 1 : -1;
-  R.p.poseKind = resolveHeroPose(gameState.classId, undefined, opts.vfxType);
-  R.p.atkDur = resolveHeroAtkDur(R.p.poseKind);
+  R.p.poseKind = resolveHeroPose(gameState.classId, opts.skillId, opts.vfxType);
+  R.p.atkDur = resolveHeroAtkDur(
+    R.p.poseKind,
+    undefined,
+    opts.isSkill ? R.p.castReleaseTier : undefined,
+    !opts.isSkill,
+  );
   R.p.atkT = R.p.atkDur;
+  R.p.isSkillRelease = !!opts.isSkill;
   R.p.atkCd = 0.35;
 
   const targets = isAoe ? inRange.slice(0, 6) : [primary];
@@ -958,9 +1042,15 @@ function stepPlayer(dt: number): void {
     animDt = dt * 0.12;
   }
   p.phase += animDt * (p.moveSpeed > 8 ? 11 : 2.4);
+  if (p.castReleaseT > 0) {
+    p.castReleaseT = Math.max(0, p.castReleaseT - animDt);
+  }
   if (p.atkT > 0) {
     p.atkT = Math.max(0, p.atkT - animDt);
-    if (p.atkT <= 0) p.poseKind = 'idle';
+    if (p.atkT <= 0 && !runtime.pendingCast) {
+      p.poseKind = 'idle';
+      p.isSkillRelease = false;
+    }
   }
   if (p.atkCd > 0) p.atkCd = Math.max(0, p.atkCd - dt);
   if (p.dodgeT > 0) p.dodgeT = Math.max(0, p.dodgeT - dt);
@@ -968,8 +1058,34 @@ function stepPlayer(dt: number): void {
   if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt);
 
   for (let i = p.afterimages.length - 1; i >= 0; i--) {
-    p.afterimages[i].a -= dt * 3.5;
+    p.afterimages[i].a -= dt * 3.1;
     if (p.afterimages[i].a <= 0) p.afterimages.splice(i, 1);
+  }
+
+  if (R.skillTrail && R.skillTrail.remaining > 0) {
+    if (p.atkT <= 0 || !p.isSkillRelease || runtime.pendingCast) {
+      R.skillTrail = null;
+    } else {
+      R.skillTrail.timer -= animDt;
+      if (R.skillTrail.timer <= 0) {
+        const ap = 1 - p.atkT / Math.max(0.01, p.atkDur);
+        const stepShift = (3 - R.skillTrail.remaining) * 5;
+        p.afterimages.push({
+          x: p.x + p.face * stepShift,
+          y: p.y,
+          face: p.face,
+          a: 0.72,
+          phase: p.phase,
+          color: R.skillTrail.color,
+          poseKind: R.skillTrail.poseKind,
+          atkProgress: Math.min(0.45, Math.max(0.14, ap)),
+          isSkillRelease: true,
+        });
+        R.skillTrail.remaining -= 1;
+        R.skillTrail.timer = R.skillTrail.interval;
+        if (R.skillTrail.remaining <= 0) R.skillTrail = null;
+      }
+    }
   }
 
   const [minY, maxY] = getPlayableYBounds();
@@ -1030,7 +1146,15 @@ function stepPlayer(dt: number): void {
   let mx = 0;
   let my = 0;
 
-  if (target) {
+  if (runtime.pendingCast) {
+    p.state = 'fight';
+    p.poseKind = runtime.pendingCast.poseKind;
+    p.atkT = 0;
+    p.isSkillRelease = false;
+    if (target) p.face = target.x >= p.x ? 1 : -1;
+    mx = 0;
+    my = 0;
+  } else if (target) {
     const d = Math.hypot(target.x - p.x, target.y - p.y);
     if (d > range * 0.85) {
       p.state = 'approach';
@@ -1390,6 +1514,12 @@ function stepEffects(dt: number): void {
     d.vy *= 0.94;
     if (d.t >= d.dur) R.dmgs.splice(i, 1);
   }
+  for (let i = R.callouts.length - 1; i >= 0; i--) {
+    const co = R.callouts[i];
+    co.t += dt;
+    co.y -= 13 * dt;
+    if (co.t >= co.dur) R.callouts.splice(i, 1);
+  }
   for (let i = R.projectiles.length - 1; i >= 0; i--) {
     const pr = R.projectiles[i];
     pr.t += dt;
@@ -1556,7 +1686,7 @@ function drawPlayer(c: CanvasRenderingContext2D): void {
   for (const a of p.afterimages) {
     const [ax, ay] = w2s(a.x, a.y);
     c.save();
-    c.globalAlpha = a.a * 0.55;
+    c.globalAlpha = a.a * 0.6;
     if (a.face < 0) {
       c.translate(ax, 0);
       c.scale(-1, 1);
@@ -1570,7 +1700,9 @@ function drawPlayer(c: CanvasRenderingContext2D): void {
       phase: a.phase,
       moveSpeed: 90,
       poseKind: a.poseKind || p.poseKind,
-      attackProgress: a.atkProgress ?? 0.42,
+      attackProgress: a.atkProgress ?? 0.35,
+      isSkillRelease: a.isSkillRelease,
+      castColor: a.color,
       hitFlash: 0,
       isClone: true,
     });
@@ -1586,6 +1718,13 @@ function drawPlayer(c: CanvasRenderingContext2D): void {
   if (R.deadT > 0) {
     roCircle(c, sx, sy, 22, 13, 'rgba(248,113,113,0.18)', '#f87171', 2);
   } else {
+    const activeCast = runtime.pendingCast;
+    const isWindingUp = !!activeCast && activeCast.totalWindup > 0;
+    const castProgress = isWindingUp
+      ? clamp(1 - activeCast.remainingWindup / activeCast.totalWindup, 0, 1)
+      : 0;
+    const atkProgress = p.atkT > 0 ? 1 - p.atkT / Math.max(0.01, p.atkDur) : 0;
+
     c.save();
     if (p.face < 0) {
       c.translate(sx, 0);
@@ -1599,13 +1738,32 @@ function drawPlayer(c: CanvasRenderingContext2D): void {
       isSuccession: isSuc,
       phase: p.phase,
       moveSpeed: p.moveSpeed,
-      poseKind: p.poseKind,
-      attackProgress: p.atkT > 0 ? 1 - p.atkT / Math.max(0.01, p.atkDur) : 0,
+      poseKind: isWindingUp ? activeCast.poseKind : p.poseKind,
+      attackProgress: atkProgress,
+      isWindingUp,
+      isSkillRelease: p.isSkillRelease,
+      castProgress,
+      castTier: isWindingUp ? activeCast.tier : p.castReleaseTier,
+      castColor: isWindingUp ? activeCast.accentHex : p.castReleaseColor,
+      castReleaseFlash: p.castReleaseT > 0 ? p.castReleaseT / Math.max(0.01, p.castReleaseDur) : 0,
       dodgeProgress: p.dodgeT > 0 ? p.dodgeT / 0.25 : 0,
       recoilProgress: p.recoilT > 0 ? p.recoilT / 0.22 : 0,
       hitFlash: p.hitFlash,
     });
     c.restore();
+
+    if (!isWindingUp && p.isSkillRelease && atkProgress > 0 && atkProgress < 0.46) {
+      drawHeroSkillSmear(
+        c,
+        sx,
+        sy,
+        p.face,
+        p.poseKind,
+        atkProgress,
+        p.castReleaseColor || cls.accentHex,
+        p.castReleaseTier,
+      );
+    }
 
     if (runtime.playerBuffs.spdTimer > 0) {
       roCircle(c, sx, sy + 2, 22, 13, null, cls.accentHex, 1.5);
@@ -1820,6 +1978,35 @@ function render(): void {
     c.restore();
   }
 
+  // Floating skill callout tags above hero
+  for (const co of R.callouts) {
+    const [cx, cy] = w2s(co.x, co.y);
+    const k = clamp(co.t / co.dur, 0, 1);
+    const alpha = k < 0.7 ? 1 : (1 - k) / 0.3;
+    const fSize = co.tier === 'awakening' ? 11 : 10;
+    c.save();
+    c.globalAlpha = alpha;
+    c.font = `700 ${fSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    const tw = Math.ceil(c.measureText(co.text).width);
+    const pw = tw + 12;
+    const ph = 16;
+    const px = Math.round(cx - pw * 0.5);
+    const py = Math.round(cy - ph * 0.5);
+    c.fillStyle = 'rgba(8, 10, 16, 0.9)';
+    c.fillRect(px, py, pw, ph);
+    c.strokeStyle = '#09090b';
+    c.lineWidth = 2.5;
+    c.strokeRect(px - 1, py - 1, pw + 2, ph + 2);
+    c.strokeStyle = co.borderColor;
+    c.lineWidth = 1.2;
+    c.strokeRect(px, py, pw, ph);
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = co.color;
+    c.fillText(co.text, cx, cy + 0.5);
+    c.restore();
+  }
+
   // Low HP vignette
   const pStats = calculatePlayerStats();
   if (runtime.playerHp > 0 && runtime.playerHp < pStats.hp * 0.25) {
@@ -1913,6 +2100,44 @@ export const ROAM = {
         const r2 = range * range;
         return liveMobs().some((m) => dist2(R.p.x, R.p.y, m.x, m.y) <= r2);
       },
+      beginSkillWindup: (opts) => {
+        const pose = resolveHeroPose(gameState.classId, opts.skillId, opts.vfxType);
+        const live = liveMobs();
+        let target = findMobById(R.p.targetId);
+        if (!target || target.state === 'dead') {
+          const range = clsRange() + 36;
+          const r2 = range * range;
+          target =
+            live
+              .filter((m) => dist2(R.p.x, R.p.y, m.x, m.y) <= r2)
+              .sort((a, b) => dist2(R.p.x, R.p.y, a.x, a.y) - dist2(R.p.x, R.p.y, b.x, b.y))[0] || null;
+          if (target) R.p.targetId = target.id;
+        }
+        if (target) {
+          R.p.face = target.x >= R.p.x ? 1 : -1;
+        }
+        R.p.poseKind = pose;
+        R.p.atkT = 0;
+        R.p.isSkillRelease = false;
+        R.p.castReleaseColor = opts.color;
+        R.p.castReleaseTier = opts.tier;
+        R.skillTrail = null;
+
+        const isAwk = opts.tier === 'awakening' || opts.twistKind === 'awakening';
+        const isPrime = opts.twistKind === 'succession';
+        const label = isAwk ? `★ ${opts.skillName}` : isPrime ? `◆ ${opts.skillName}` : opts.skillName;
+        const textColor = isAwk ? '#fde047' : isPrime ? '#fef08a' : opts.tier === 'finisher' ? opts.color : '#f8fafc';
+        const borderColor = isAwk ? '#f59e0b' : isPrime ? '#eab308' : opts.color;
+        addCallout(R.p.x, R.p.y, label, textColor, borderColor, opts.tier);
+        return pose;
+      },
+      cancelSkillWindup: () => {
+        R.p.poseKind = 'idle';
+        R.p.atkT = 0;
+        R.p.isSkillRelease = false;
+        R.p.castReleaseT = 0;
+        R.skillTrail = null;
+      },
       dealDamageToEnemies: (mult, critRoll, isAoe, opts) => dealDamage(mult, critRoll, isAoe, opts),
       triggerVfx: (typeOrCtx, color) => triggerSkillVfx(typeOrCtx, color),
       spawnFloatingText: (x, y, text, color, size) => addFloat(x, y, text, color, size),
@@ -1937,8 +2162,15 @@ export const ROAM = {
     R.vfxs = [];
     R.particles = [];
     R.dmgs = [];
+    R.callouts = [];
+    R.skillTrail = null;
     R.p.targetId = null;
     R.p.wp = null;
+    R.p.poseKind = 'idle';
+    R.p.atkT = 0;
+    R.p.isSkillRelease = false;
+    R.p.castReleaseT = 0;
+    runtime.pendingCast = null;
     R.camY = clampCamY(0);
     const [minY, maxY] = getPlayableYBounds();
     R.p.y = clamp(0, minY, maxY);

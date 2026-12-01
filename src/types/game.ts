@@ -427,6 +427,30 @@ export interface LogEntry {
   category: LogCategory;
 }
 
+export type CastTier = 'opener' | 'combo' | 'finisher' | 'awakening';
+
+export interface PendingSkillCast {
+  skill: SkillConfig;
+  effSkill: SkillConfig;
+  comboStep: number;
+  classId: ClassId;
+  poseKind: HeroPoseKind;
+  totalWindup: number;
+  remainingWindup: number;
+  tier: CastTier;
+  accentHex: string;
+  hasFlow: boolean;
+  useAap: boolean;
+  isAoe: boolean;
+  totalMult: number;
+  baseCrit: number;
+  dpShred: number;
+  dpShredDur: number;
+  healPct: number;
+  buffSpd: number;
+  buffSpdDur: number;
+}
+
 export interface RuntimeState {
   sessionStarted: boolean;
   simSpeed: number;
@@ -436,6 +460,7 @@ export interface RuntimeState {
   skillCooldowns: Record<string, number>;
   combo: ComboRuntime;
   playerAttackTimer: number;
+  pendingCast: PendingSkillCast | null;
   playerAnim: {
     state: string;
     timer: number;
@@ -525,6 +550,11 @@ export interface RoamPlayer {
   atkT: number;
   atkDur: number;
   poseKind: HeroPoseKind;
+  isSkillRelease: boolean;
+  castReleaseT: number;
+  castReleaseDur: number;
+  castReleaseColor: string;
+  castReleaseTier: CastTier;
   dodgeT: number;
   recoilT: number;
   hitFlash: number;
@@ -537,6 +567,7 @@ export interface RoamPlayer {
     color: string;
     poseKind?: HeroPoseKind;
     atkProgress?: number;
+    isSkillRelease?: boolean;
   }>;
   stepPrev: number;
 }
@@ -601,6 +632,8 @@ export interface VfxCastContext {
   type: string;
   color: string;
   skillId?: string;
+  skillName?: string;
+  castTier?: CastTier;
   classId?: ClassId;
   isAoe?: boolean;
   useAap?: boolean;
@@ -633,6 +666,8 @@ export interface VfxParticle {
 export interface RoamVfx {
   type: string;
   skillId?: string;
+  skillName?: string;
+  castTier?: CastTier;
   classId?: ClassId;
   x: number;
   y: number;
@@ -663,6 +698,17 @@ export interface RoamDmg {
   text: string;
   color: string;
   size: number;
+  t: number;
+  dur: number;
+}
+
+export interface RoamSkillCallout {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  borderColor: string;
+  tier: CastTier;
   t: number;
   dur: number;
 }

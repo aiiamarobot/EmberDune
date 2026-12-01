@@ -280,6 +280,16 @@ export function initAudioSystem(): void {
     else void ctx.resume().then(applyGains);
   });
 
+  EmberEvents.on('skill:windup', ({ duration, tier }) => {
+    if (!ctx || !sfxG || !prefs.sfx || ctx.state !== 'running') return;
+    const t = ctx.currentTime;
+    const dur = Math.max(0.1, Math.min(0.55, duration * 0.85));
+    const baseF = tier === 'awakening' ? 280 : tier === 'finisher' ? 320 : 380;
+    const endSlide = tier === 'awakening' ? 2.1 : 1.75;
+    const gain = tier === 'awakening' ? 0.055 : 0.036;
+    tone(t, baseF, dur, 'sine', gain, sfxG, endSlide);
+    hiss(t, dur * 0.7, gain * 0.9, sfxG, 1400, 'bandpass');
+  });
   EmberEvents.on('skill:cast', ({ skill, hasFlow, chainCount, classId }) => {
     if (!ctx || !sfxG || !prefs.sfx || ctx.state !== 'running') return;
     playSkillSfx({ ctx, out: sfxG, noiseBuf }, skill, { hasFlow, chainCount, classId });

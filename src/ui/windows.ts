@@ -1467,6 +1467,7 @@ export function bindGameUIEvents(
         gameState.skillLevels[opener.id] = 1;
       }
       syncAvailableSp();
+      runtime.pendingCast = null;
       runtime.combo = freshCombo();
       runtime.playerHp = calculatePlayerStats().hp;
       document.getElementById('modal-class-select')?.classList.add('hidden');

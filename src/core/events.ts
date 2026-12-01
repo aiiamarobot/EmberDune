@@ -1,7 +1,9 @@
 import type {
+  CastTier,
   ClassId,
   EnhanceLevelConfig,
   GearInstance,
+  HeroPoseKind,
   LogCategory,
   OfflineReport,
   RoamEnemy,
@@ -19,6 +21,14 @@ export interface EmberEventMap {
     hadCrit?: boolean;
   };
   'combat:tick': { dt: number };
+  'skill:windup': {
+    skill: SkillConfig;
+    classId: ClassId;
+    poseKind: HeroPoseKind;
+    duration: number;
+    tier: CastTier;
+    color: string;
+  };
   'skill:cast': {
     skill: SkillConfig;
     hasFlow: boolean;

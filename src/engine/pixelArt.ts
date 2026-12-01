@@ -1,5 +1,5 @@
 import { runtime } from '../state/store';
-import type { ClassId, EnemyRole, HeroPoseKind } from '../types/game';
+import type { CastTier, ClassId, EnemyRole, HeroPoseKind } from '../types/game';
 import { drawFactionEnemySprite, getEnemyLungeDist } from './enemyArt';
 
 export const PX = 2;
@@ -306,8 +306,20 @@ export function resolveHeroPose(
 export function resolveHeroAtkDur(
   pose: HeroPoseKind,
   twistKind?: 'awakening' | 'succession',
+  tier?: CastTier,
+  isBasic = false,
 ): number {
-  let base = 0.28;
+  if (isBasic) return 0.24;
+
+  let base = 0.37;
+  if (tier === 'awakening' || twistKind === 'awakening') {
+    base = 0.56;
+  } else if (tier === 'finisher' || twistKind === 'succession') {
+    base = 0.49;
+  } else if (tier === 'combo') {
+    base = 0.43;
+  }
+
   if (
     pose === 'overhead_slam' ||
     pose === 'iaijutsu_draw' ||
@@ -315,11 +327,11 @@ export function resolveHeroAtkDur(
     pose === 'solar_full_draw' ||
     pose === 'sky_call'
   ) {
-    base = 0.36;
+    base += 0.04;
   } else if (pose === 'whirlwind' || pose === 'vanish_drop' || pose === 'sanctuary') {
-    base = 0.33;
+    base += 0.02;
   }
-  return twistKind === 'awakening' ? base + 0.04 : base;
+  return base;
 }
 
 type StrideKey =
@@ -764,7 +776,7 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
     R(x, awk ? '#f43f5e' : '#94a3b8', 31 + lx, 19 + dy, 5, 4);
     R(x, '#f1f5f9', 32 + lx, 20 + dy, 3, 1);
 
-    // Weapon tip vector by pose & beat
+    // Weapon tip vector by pose & beat (distinct beat 2 strike vs beat 3 follow-through)
     const len = awk ? 32 : 26;
     let dx = 7;
     let tipY = -len;
@@ -772,40 +784,78 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
       if (A.beat === 1) {
         dx = -5;
         tipY = -len;
-      } else if (A.beat >= 2) {
-        dx = len - 3;
-        tipY = 18;
+      } else if (A.beat === 2) {
+        dx = len - 1;
+        tipY = 13;
+      } else if (A.beat === 3) {
+        dx = len - 4;
+        tipY = 24;
+      } else {
+        dx = len - 8;
+        tipY = 10;
       }
     } else if (A.pose === 'whirlwind') {
-      dx = A.beat === 2 ? -len + 4 : len;
-      tipY = 2;
+      if (A.beat === 2) {
+        dx = -len + 2;
+        tipY = 1;
+      } else if (A.beat === 3) {
+        dx = len;
+        tipY = -4;
+      } else {
+        dx = len - 6;
+        tipY = -12;
+      }
     } else if (A.pose === 'cross') {
       if (A.beat === 1) {
         dx = -8;
         tipY = -len + 4;
-      } else if (A.beat >= 2) {
+      } else if (A.beat === 2) {
         dx = len;
-        tipY = -8;
-        // Off-hand secondary slash blade
-        L(x, '#fb7185', ox, oy, ox + 18, oy + 14, 2);
+        tipY = -9;
+        L(x, '#fb7185', ox, oy, ox + 20, oy + 12, 2);
+      } else if (A.beat === 3) {
+        dx = len - 3;
+        tipY = 14;
+        L(x, '#fda4af', ox, oy, ox + 17, oy - 12, 2);
+      } else {
+        dx = 12;
+        tipY = -12;
+      }
+    } else if (A.pose === 'shield_bash') {
+      if (A.beat === 1) {
+        dx = -10;
+        tipY = -len + 8;
+      } else if (A.beat === 2) {
+        dx = len - 10;
+        tipY = -10;
+      } else if (A.beat === 3) {
+        dx = len - 2;
+        tipY = 6;
       }
     } else if (A.beat === 1) {
       dx = -9;
       tipY = -len + 6;
-    } else if (A.beat >= 2) {
-      dx = len - 2;
-      tipY = A.beat === 2 ? 9 : 14;
+    } else if (A.beat === 2) {
+      dx = len;
+      tipY = 7;
+    } else if (A.beat === 3) {
+      dx = len - 3;
+      tipY = 18;
+    } else {
+      dx = 14;
+      tipY = -12;
     }
 
     const tx = hx + dx;
     const ty = hy + tipY;
+    L(x, '#09090b', hx, hy, tx, ty, awk ? 5 : 4);
     L(x, awk ? '#f43f5e' : '#94a3b8', hx, hy, tx, ty, awk ? 4 : 3);
     L(x, awk ? '#fde047' : '#f8fafc', hx + 1, hy, tx + 1, ty, 1);
     R(x, '#fbbf24', hx - 3, hy - 2, awk ? 9 : 7, 2);
     R(x, '#78350f', hx - 1, hy, 2, 3);
     R(x, '#fbbf24', hx - 1, hy + 3, 2, 2);
 
-    // Baked pixel weapon smears on active beat
+    // Baked pixel weapon smears on active beat + follow-through glint
     if (A.beat === 2) {
       const sc = awk ? '#fbbf24' : '#fb7185';
       if (A.pose === 'overhead_slam') {
@@ -819,6 +869,10 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
       } else if (A.pose === 'cleave') {
         smearArc(x, hx - 4, hy - 2, awk ? 25 : 21, -0.95, 0.75, sc, '#fff', 12);
       }
+    } else if (A.beat === 3) {
+      const sc = awk ? '#fde047' : '#fda4af';
+      R(x, sc, tx - 1, ty - 1, 3, 3);
+      R(x, '#ffffff', tx, ty, 1, 1);
     }
   },
 
@@ -867,43 +921,59 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
     R(x, '#fbbf24', 20 + lx, 49 + dy, 14, 2);
 
     if (awk) {
-      const sx = A.beat >= 2 ? hx + 9 : hx + 3;
-      const sy = A.pose === 'sky_call' ? hy - 14 : A.beat >= 2 ? hy - 4 : hy - 12;
-      disc(x, '#0ea5e9', sx, sy, 4);
+      const sx = A.beat === 2 ? hx + 12 : A.beat === 3 ? hx + 7 : hx + 3;
+      const sy = A.pose === 'sky_call' ? hy - 16 : A.beat === 2 ? hy - 4 : A.beat === 3 ? hy - 12 : hy - 12;
+      disc(x, '#0ea5e9', sx, sy, A.beat === 2 ? 5 : 4);
       disc(x, '#bae6fd', sx - 1, sy - 1, 2);
-      R(x, '#fff', sx - 1, sy - 2, 1, 1);
+      R(x, '#fff', sx - 1, sy - 2, 2, 2);
 
-      const fx = A.pose === 'sky_call' || A.pose === 'sanctuary' ? ox - 2 : 14 + lx;
-      const fy = A.pose === 'sky_call' || A.pose === 'sanctuary' ? oy - 8 : 29 + dy;
-      disc(x, '#f97316', fx, fy, 4);
+      const fx = A.pose === 'sky_call' || A.pose === 'sanctuary' ? ox - 2 : A.beat === 3 ? ox + 4 : 14 + lx;
+      const fy = A.pose === 'sky_call' || A.pose === 'sanctuary' ? oy - 8 : A.beat === 3 ? oy - 4 : 29 + dy;
+      disc(x, '#f97316', fx, fy, A.beat === 2 ? 5 : 4);
       disc(x, '#fde047', fx - 1, fy - 1, 2);
-      R(x, '#fff', fx - 1, fy - 1, 1, 1);
+      R(x, '#fff', fx - 1, fy - 1, 2, 2);
       if (A.beat === 2) {
-        L(x, '#38bdf8', sx, sy, sx + 10, sy - 4, 2);
-        L(x, '#fb923c', fx, fy, sx + 6, sy, 1);
+        L(x, '#38bdf8', sx, sy, sx + 12, sy - 4, 2);
+        L(x, '#fb923c', fx, fy, sx + 6, sy, 2);
+      } else if (A.beat === 3) {
+        L(x, '#7dd3fc', sx - 4, sy - 4, sx + 4, sy + 4, 1);
+        L(x, '#fde047', fx - 3, fy - 3, fx + 3, fy + 3, 1);
       }
     } else {
       let tx = hx + 4;
       let ty = hy - 25;
-      if (A.pose === 'cast_bolt' && A.beat >= 2) {
-        tx = hx + 14;
-        ty = hy - 6;
+      if (A.pose === 'cast_bolt') {
+        if (A.beat === 2) {
+          tx = hx + 16;
+          ty = hy - 6;
+        } else if (A.beat === 3) {
+          tx = hx + 6;
+          ty = hy - 24;
+        }
       } else if (A.pose === 'sky_call' || A.pose === 'sanctuary') {
-        tx = hx + 2;
-        ty = hy - 28;
-      } else if (A.pose === 'ground_eruption' && A.beat >= 2) {
-        tx = hx + 8;
-        ty = hy + 12;
+        tx = A.beat === 3 ? hx + 10 : hx + 2;
+        ty = A.beat === 3 ? hy - 18 : hy - 29;
+      } else if (A.pose === 'ground_eruption') {
+        if (A.beat === 2) {
+          tx = hx + 10;
+          ty = hy + 12;
+        } else if (A.beat === 3) {
+          tx = hx + 6;
+          ty = hy + 6;
+        }
       }
       L(x, '#78350f', hx - 1, hy + 13, tx, ty, 2);
       L(x, '#b45309', hx - 1, hy + 9, tx, ty + 2, 1);
-      disc(x, suc ? '#fde047' : '#0ea5e9', tx, ty - 2, 4);
+      disc(x, suc ? '#fde047' : '#0ea5e9', tx, ty - 2, A.beat === 2 ? 5 : 4);
       disc(x, '#bae6fd', tx - 1, ty - 3, 2);
-      R(x, '#fff', tx - 1, ty - 4, 1, 1);
+      R(x, '#fff', tx - 1, ty - 4, 2, 2);
       if (A.beat === 2) {
         disc(x, '#7dd3fc', tx + 7, ty - 3, 3);
-        R(x, '#fff', tx + 7, ty - 3, 1, 1);
-        L(x, '#38bdf8', tx + 2, ty - 2, tx + 13, ty - 2, 2);
+        R(x, '#fff', tx + 7, ty - 3, 2, 2);
+        L(x, '#38bdf8', tx + 2, ty - 2, tx + 14, ty - 2, 2);
+      } else if (A.beat === 3) {
+        R(x, '#bae6fd', tx - 4, ty - 2, 2, 2);
+        R(x, '#bae6fd', tx + 3, ty - 2, 2, 2);
       }
     }
   },
@@ -938,7 +1008,7 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
 
     const { hx, hy, leanX: lx, dropY: dy } = pos;
     if (awk) {
-      const fan = A.pose === 'iaijutsu_draw' && A.beat >= 2 ? 4 : 0;
+      const fan = A.pose === 'iaijutsu_draw' && A.beat >= 2 ? 5 : 0;
       for (let i = 0; i < 3; i++) {
         L(x, '#334155', 22 + lx, 26 + dy, 9 + lx + i * 2 - fan, 9 + dy + i * 4 - fan, 2);
         R(x, '#c084fc', 8 + lx + i * 2 - fan, 8 + dy + i * 4 - fan, 2, 2);
@@ -956,27 +1026,36 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
       if (A.beat === 1) {
         b1x = hx - 12;
         b1y = hy + 2;
-      } else if (A.beat >= 2) {
-        b1x = hx + (awk ? 22 : 18);
-        b1y = hy - 1;
+      } else if (A.beat === 2) {
+        b1x = hx + (awk ? 24 : 20);
+        b1y = hy - 2;
+      } else if (A.beat === 3) {
+        // Reverse-grip sheath flick behind back
+        b1x = hx - 14;
+        b1y = hy + 9;
       }
     } else if (A.pose === 'throw' && A.beat >= 2) {
-      // Throwing streak instead of long blade extension
-      L(x, '#c084fc', hx + 2, hy, hx + 18, hy - 2, 2);
-      R(x, '#fff', hx + 16, hy - 3, 3, 3);
-      b1x = hx + 6;
-      b1y = hy - 10;
-    } else if (A.beat >= 2) {
-      b1x = hx + 15;
-      b1y = hy - 2;
+      if (A.beat === 2) {
+        L(x, '#c084fc', hx + 2, hy, hx + 19, hy - 2, 2);
+        R(x, '#fff', hx + 16, hy - 3, 3, 3);
+      }
+      b1x = hx + 8;
+      b1y = A.beat === 3 ? hy + 10 : hy - 10;
+    } else if (A.beat === 2) {
+      b1x = hx + 17;
+      b1y = hy - 3;
+    } else if (A.beat === 3) {
+      b1x = hx + 12;
+      b1y = hy + 10;
     }
 
+    L(x, '#09090b', hx, hy, b1x, b1y, 3);
     L(x, b, hx, hy, b1x, b1y, 2);
     L(x, '#fff', hx + 1, hy, b1x, b1y, 1);
 
     // Off-hand shortsword
-    const obx = A.beat >= 2 ? 31 + lx : 11 + lx;
-    const oby = A.beat >= 2 ? 19 + dy : 25 + dy;
+    const obx = A.beat === 2 ? 33 + lx : A.beat === 3 ? 28 + lx : 11 + lx;
+    const oby = A.beat === 2 ? 17 + dy : A.beat === 3 ? 37 + dy : 25 + dy;
     L(x, b, 17 + lx, 35 + dy, obx, oby, 2);
 
     if (A.beat === 2 && A.pose !== 'throw') {
@@ -1035,8 +1114,14 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
     R(x, g, hx - 2, hy - 2, sz - 2, sz - 2);
     R(x, '#fff', hx, hy - 1, 2, 1);
 
-    const ohx = A.beat === 3 && A.pose === 'straight_punch' ? hx + 2 : ox - 2;
-    const ohy = A.beat === 3 && A.pose === 'straight_punch' ? hy + 3 : oy - 2;
+    const ohx =
+      A.beat === 3 && (A.pose === 'straight_punch' || A.pose === 'beast_lunge')
+        ? hx - 4
+        : ox - 2;
+    const ohy =
+      A.beat === 3 && (A.pose === 'straight_punch' || A.pose === 'beast_lunge')
+        ? hy + 4
+        : oy - 2;
     R(x, '#b45309', ohx, ohy, sz - 1, sz - 1);
     R(x, g, ohx + 1, ohy + 1, sz - 3, sz - 3);
 
@@ -1051,6 +1136,8 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
         L(x, '#fde68a', hx - 12, hy + 1, hx - 3, hy + 1, 2);
         L(x, '#fff', hx - 10, hy, hx + 6, hy, 1);
       }
+    } else if (A.beat === 3) {
+      R(x, '#fef08a', hx + 3, hy - 1, 3, 2);
     }
   },
 
@@ -1087,9 +1174,9 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
     R(x, '#f8fafc', 18 + lx, 15 + dy, 1, 3);
     L(x, '#78350f', 22 + lx, 21 + dy, 31 + lx, 31 + dy, 1);
 
-    const bx = hx + 2;
-    const by = hy - 2;
-    const skyTilt = A.pose === 'sky_volley';
+    const bx = hx + (A.beat === 3 ? 0 : 2);
+    const by = hy - (A.beat === 3 ? 5 : 2);
+    const skyTilt = A.pose === 'sky_volley' || (A.beat === 3 && A.pose === 'solar_full_draw');
     const P = awk
       ? [
           [0, -22],
@@ -1112,7 +1199,6 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
 
     const rotPt = (px: number, py: number): [number, number] => {
       if (!skyTilt) return [bx + px, by + py];
-      // Tilt bow ~38 deg upward toward sky
       const cos = 0.78;
       const sin = -0.62;
       return [Math.round(bx + px * cos - py * sin), Math.round(by + px * sin + py * cos)];
@@ -1127,7 +1213,7 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
     const [gx1, gy1] = rotPt(awk ? 5 : 3, 5);
     L(x, awk ? '#34d399' : '#fbbf24', gx0, gy0, gx1, gy1, 2);
 
-    const drawPull = A.beat === 1 || A.beat === 2 ? -6 : 1;
+    const drawPull = A.beat === 1 ? -7 : A.beat === 2 ? -5 : A.beat === 3 ? 3 : 1;
     const [st0x, st0y] = rotPt(0, P[0][1]);
     const [st1x, st1y] = rotPt(0, P[6][1]);
     const [midX, midY] = rotPt(drawPull, 0);
@@ -1135,9 +1221,12 @@ const CLS: Record<ClassId, (x: CanvasRenderingContext2D, A: HeroSpriteState) => 
     L(x, awk ? '#a7f3d0' : '#e5e7eb', midX, midY, st1x, st1y, 1);
 
     if (A.beat === 1 || A.beat === 2) {
-      const [tipX, tipY] = rotPt(A.beat === 2 ? 22 : 14, 0);
+      const [tipX, tipY] = rotPt(A.beat === 2 ? 23 : 14, 0);
       L(x, awk || suc ? '#fde047' : '#f1f5f9', midX, midY, tipX, tipY, A.beat === 2 ? 2 : 1);
       R(x, A.pose === 'solar_full_draw' ? '#fbbf24' : '#34d399', tipX - 1, tipY - 1, 4, 3);
+    } else if (A.beat === 3) {
+      const [fx, fy] = rotPt(9, 0);
+      R(x, awk ? '#fde047' : '#34d399', fx - 1, fy - 1, 3, 3);
     }
   },
 };
@@ -1641,6 +1730,12 @@ export interface StickmanDrawOpts {
   moveSpeed?: number;
   poseKind?: HeroPoseKind;
   attackProgress?: number;
+  isWindingUp?: boolean;
+  isSkillRelease?: boolean;
+  castProgress?: number;
+  castTier?: CastTier;
+  castColor?: string;
+  castReleaseFlash?: number;
   dodgeProgress?: number;
   recoilProgress?: number;
   hitFlash?: number;
@@ -1676,76 +1771,85 @@ function resolvePoseArmAndStride(
 
   switch (pose) {
     case 'cleave':
-    case 'whirlwind':
       arm = beat === 1 ? 'windup_back' : beat === 2 ? 'swing_low' : beat === 3 ? 'thrust_fwd' : 'idle';
-      stride = beat === 2 ? 'combat_wide' : 'idle0';
+      stride = beat === 2 ? 'combat_wide' : beat === 3 ? 'kneel' : 'idle0';
+      break;
+    case 'whirlwind':
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'swing_low' : beat === 3 ? 'cross_slash' : 'idle';
+      stride = beat === 2 ? 'leap' : beat === 3 ? 'combat_wide' : 'idle0';
       break;
     case 'cross':
-      arm = beat === 1 ? 'windup_back' : beat <= 3 ? 'cross_slash' : 'idle';
-      stride = 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'cross_slash' : beat === 3 ? 'swing_low' : 'idle';
+      stride = beat === 3 ? 'kneel' : 'combat_wide';
       break;
     case 'shield_bash':
-      arm = beat === 1 ? 'windup_back' : beat <= 3 ? 'thrust_fwd' : 'idle';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'thrust_fwd' : beat === 3 ? 'cross_slash' : 'idle';
       stride = beat >= 2 ? 'combat_wide' : 'kneel';
       break;
     case 'overhead_slam':
     case 'earth_breaker':
-      arm = beat === 1 ? 'windup_high' : beat <= 3 ? 'swing_low' : 'idle';
+      arm = beat === 1 ? 'windup_high' : beat === 2 ? 'swing_low' : beat === 3 ? 'crouch_channel' : 'idle';
       stride = beat === 1 ? 'idle0' : beat === 2 ? 'leap' : 'kneel';
       break;
     case 'cast_bolt':
-    case 'straight_punch':
-      arm = beat === 1 ? 'windup_back' : beat <= 3 ? 'thrust_fwd' : 'idle';
-      stride = 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'thrust_fwd' : beat === 3 ? 'sky_raise' : 'idle';
+      stride = beat === 2 ? 'combat_wide' : 'idle0';
       break;
     case 'sky_call':
-      arm = beat === 1 ? 'crouch_channel' : beat <= 3 ? 'sky_raise' : 'idle';
-      stride = beat === 1 ? 'kneel' : 'idle0';
+      arm = beat === 1 ? 'crouch_channel' : beat === 2 ? 'sky_raise' : beat === 3 ? 'thrust_fwd' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'combat_wide';
       break;
     case 'ground_eruption':
-      arm = beat === 1 ? 'windup_high' : beat <= 3 ? 'crouch_channel' : 'idle';
+      arm = beat === 1 ? 'windup_high' : beat === 2 ? 'swing_low' : beat === 3 ? 'crouch_channel' : 'idle';
       stride = beat >= 2 ? 'kneel' : 'idle0';
       break;
     case 'sanctuary':
-      arm = beat >= 1 && beat <= 3 ? 'sky_raise' : 'idle';
-      stride = beat === 2 ? 'leap' : 'idle0';
+      arm = beat === 1 ? 'crouch_channel' : beat === 2 ? 'sky_raise' : beat === 3 ? 'full_draw' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'idle0';
       break;
     case 'twin_slash':
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'cross_slash' : beat === 3 ? 'swing_low' : 'idle';
+      stride = beat === 3 ? 'kneel' : 'combat_wide';
+      break;
     case 'throw':
-      arm = beat === 1 ? 'windup_back' : beat <= 3 ? 'cross_slash' : 'idle';
-      stride = 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'thrust_fwd' : beat === 3 ? 'cross_slash' : 'idle';
+      stride = beat === 2 ? 'combat_wide' : 'idle0';
       break;
     case 'vanish_drop':
       arm = beat === 1 ? 'crouch_channel' : beat === 2 ? 'windup_high' : beat === 3 ? 'swing_low' : 'idle';
       stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'kneel';
       break;
     case 'iaijutsu_draw':
-      arm = beat === 1 ? 'windup_back' : beat <= 3 ? 'thrust_fwd' : 'idle';
-      stride = beat === 1 ? 'kneel' : 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'thrust_fwd' : beat === 3 ? 'windup_back' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'kneel';
+      break;
+    case 'straight_punch':
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'thrust_fwd' : beat === 3 ? 'cross_slash' : 'idle';
+      stride = 'combat_wide';
       break;
     case 'uppercut_kick':
-      arm = beat === 1 ? 'crouch_channel' : beat <= 3 ? 'uppercut_sky' : 'idle';
+      arm = beat === 1 ? 'crouch_channel' : beat === 2 ? 'uppercut_sky' : beat === 3 ? 'thrust_fwd' : 'idle';
       stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'combat_wide';
       break;
     case 'beast_lunge':
-      arm = beat === 1 ? 'windup_back' : beat <= 3 ? 'cross_slash' : 'idle';
-      stride = beat === 2 ? 'leap' : 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'cross_slash' : beat === 3 ? 'swing_low' : 'idle';
+      stride = beat === 2 ? 'leap' : beat === 3 ? 'kneel' : 'combat_wide';
       break;
     case 'quick_shot':
-      arm = beat <= 3 ? 'thrust_fwd' : 'idle';
-      stride = 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'full_draw' : beat === 3 ? 'thrust_fwd' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'combat_wide' : 'idle0';
       break;
     case 'evasive_fan':
-      arm = beat <= 3 ? 'full_draw' : 'idle';
-      stride = beat === 2 ? 'leap' : 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'full_draw' : beat === 3 ? 'windup_back' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'combat_wide';
       break;
     case 'sky_volley':
-      arm = beat <= 3 ? 'sky_raise' : 'idle';
-      stride = 'combat_wide';
+      arm = beat === 1 ? 'crouch_channel' : beat === 2 ? 'sky_raise' : beat === 3 ? 'full_draw' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'leap' : 'combat_wide';
       break;
     case 'solar_full_draw':
-      arm = beat <= 3 ? 'full_draw' : 'idle';
-      stride = beat === 1 ? 'kneel' : 'combat_wide';
+      arm = beat === 1 ? 'windup_back' : beat === 2 ? 'full_draw' : beat === 3 ? 'sky_raise' : 'idle';
+      stride = beat === 1 ? 'kneel' : beat === 2 ? 'combat_wide' : 'kneel';
       break;
     default:
       arm = 'idle';
@@ -1754,6 +1858,80 @@ function resolvePoseArmAndStride(
   }
 
   return { arm, stride };
+}
+
+function getWeaponChargePoint(
+  id: ClassId,
+  pose: HeroPoseKind,
+  arm: ArmMode,
+  stride: StrideKey,
+  kSpec: number,
+): { x: number; y: number } {
+  const g = getStrideGeometry(stride, arm);
+  const lx = g.leanX;
+  const dy = g.dropY;
+  let hx = 35 + lx;
+  let hy = 34 + dy;
+  switch (arm) {
+    case 'windup_back':
+      hx = 20 + lx;
+      hy = 17 + dy;
+      break;
+    case 'windup_high':
+      hx = 27 + lx;
+      hy = 8 + dy;
+      break;
+    case 'sky_raise':
+      hx = 38 + lx;
+      hy = 11 + dy;
+      break;
+    case 'uppercut_sky':
+      hx = 38 + lx;
+      hy = 10 + dy;
+      break;
+    case 'thrust_fwd':
+    case 'full_draw':
+      hx = 44 + lx;
+      hy = 22 + dy;
+      break;
+    case 'cross_slash':
+      hx = 42 + lx;
+      hy = 16 + dy;
+      break;
+    case 'swing_low':
+      hx = 41 + lx;
+      hy = 30 + dy;
+      break;
+    case 'crouch_channel':
+      hx = 36 + lx;
+      hy = 32 + dy;
+      break;
+    default:
+      break;
+  }
+
+  const awk = kSpec === 1;
+  if (id === 'warrior') {
+    const len = awk ? 32 : 26;
+    if (pose === 'overhead_slam') return { x: hx - 4, y: hy - len * 0.72 };
+    if (pose === 'cross') return { x: hx - 6, y: hy - (len - 4) * 0.7 };
+    return { x: hx - 7, y: hy - (len - 6) * 0.7 };
+  }
+  if (id === 'wizard') {
+    if (awk) {
+      return { x: hx + 3, y: pose === 'sky_call' ? hy - 14 : hy - 12 };
+    }
+    return { x: hx + 3, y: hy - 26 };
+  }
+  if (id === 'ninja') {
+    if (pose === 'iaijutsu_draw') return { x: hx - 8, y: hy + 1 };
+    return { x: hx + 5, y: hy - (awk ? 14 : 11) };
+  }
+  if (id === 'striker') {
+    return { x: hx, y: hy };
+  }
+  // Archer
+  return { x: hx + 6, y: hy - 2 };
 }
 
 export function drawStickmanCharacter(
@@ -1778,18 +1956,30 @@ export function drawStickmanCharacter(
   let tiltRad = 0;
   let bob = 0;
 
+  let weaponGlowPt: { x: number; y: number } | null = null;
+
   if (pl) {
     const id: ClassId = o.classId && o.classId in CLS ? o.classId : 'warrior';
     const pose: HeroPoseKind = o.poseKind || 'idle';
     const isMoving = (o.moveSpeed || 0) > 8;
+    const isWindingUp = !!o.isWindingUp && !o.isClone;
+    const cp = Math.max(0, Math.min(1, o.castProgress || 0));
 
-    // Stepped 4-beat attack cadence
+    // Stepped 4-beat attack cadence (held cleanly on beat 1 during wind-up)
     let beat = 0;
-    if (ap > 0.02 && ap < 0.97) {
-      if (ap < 0.22) beat = 1;
-      else if (ap < 0.54) beat = 2;
-      else if (ap < 0.78) beat = 3;
-      else beat = 4;
+    if (isWindingUp) {
+      beat = 1;
+    } else if (ap > 0.02 && ap < 0.97) {
+      if (o.isSkillRelease) {
+        if (ap < 0.42) beat = 2;
+        else if (ap < 0.80) beat = 3;
+        else beat = 4;
+      } else {
+        if (ap < 0.22) beat = 1;
+        else if (ap < 0.54) beat = 2;
+        else if (ap < 0.78) beat = 3;
+        else beat = 4;
+      }
     }
 
     const { arm, stride } = resolvePoseArmAndStride(pose, beat, isMoving, ph);
@@ -1811,38 +2001,75 @@ export function drawStickmanCharacter(
     ax = 37;
     fy = 71;
 
-    // Snappy positional lunge, leap, and squash/stretch per beat
-    const lungeDist =
+    if (isWindingUp) {
+      const wp = getWeaponChargePoint(id, activePose, arm, stride, kSpec);
+      weaponGlowPt = {
+        x: (wp.x + 10 - ax) * SPX,
+        y: (wp.y + 6 - fy) * SPX,
+      };
+    }
+
+    // Exaggerated lunge, leap, and squash/stretch per beat scaled by skill tier
+    const tierMult =
+      o.castTier === 'awakening'
+        ? 1.24
+        : o.castTier === 'finisher'
+          ? 1.14
+          : o.castTier === 'combo'
+            ? 1.06
+            : 1.0;
+    const baseLunge =
       pose === 'iaijutsu_draw' || pose === 'beast_lunge'
-        ? 22
+        ? 27
         : pose === 'evasive_fan'
-          ? -10
+          ? -15
           : pose === 'sanctuary' || pose === 'sky_call'
-            ? 4
-            : 14;
+            ? 5
+            : pose === 'cleave' || pose === 'cross' || pose === 'shield_bash' || pose === 'straight_punch'
+              ? 18
+              : 16;
+    const lungeDist = o.isSkillRelease ? Math.round(baseLunge * tierMult) : Math.round(baseLunge * 0.72);
 
     if (beat === 1) {
-      off = -6;
-      sxScale = 1.07;
-      syScale = 0.91;
-    } else if (beat === 2) {
-      const u = (ap - 0.22) / 0.32;
-      off = -6 + Math.sin(u * 1.57) * (lungeDist + 6);
-      if (pose === 'uppercut_kick' || pose === 'vanish_drop' || pose === 'overhead_slam') {
-        up = -7 * Math.sin(u * Math.PI);
-        sxScale = 0.93;
-        syScale = 1.1;
+      if (isWindingUp) {
+        const tremor = cp > 0.72 ? Math.sin(cp * 54) * 1.4 : 0;
+        off = -5 - cp * 5 + tremor;
+        sxScale = 1.05 + cp * 0.07;
+        syScale = 0.93 - cp * 0.05;
       } else {
-        sxScale = 1.1;
-        syScale = 0.93;
+        off = -6;
+        sxScale = 1.07;
+        syScale = 0.91;
       }
-      if (pose === 'whirlwind' && u > 0.35 && u < 0.75) {
-        sxScale = -1.05;
+    } else if (beat === 2) {
+      const u = o.isSkillRelease ? ap / 0.42 : (ap - 0.22) / 0.32;
+      off = -6 + Math.sin(u * 1.57) * (lungeDist + 7);
+      if (
+        pose === 'uppercut_kick' ||
+        pose === 'vanish_drop' ||
+        pose === 'overhead_slam' ||
+        pose === 'earth_breaker'
+      ) {
+        up = (pose === 'uppercut_kick' ? -13 : -11) * Math.sin(u * Math.PI);
+        sxScale = 0.92;
+        syScale = 1.12;
+      } else if (pose === 'evasive_fan') {
+        up = -8 * Math.sin(u * Math.PI);
+        sxScale = 1.06;
+        syScale = 0.96;
+      } else {
+        sxScale = 1.12;
+        syScale = 0.92;
+      }
+      if (pose === 'whirlwind' && u > 0.3 && u < 0.76) {
+        sxScale = -1.08;
       }
     } else if (beat === 3) {
       off = lungeDist;
+      sxScale = 1.03;
+      syScale = 0.97;
     } else if (beat === 4) {
-      off = lungeDist * (1 - (ap - 0.78) / 0.19);
+      off = lungeDist * (1 - (ap - 0.8) / 0.17);
     }
 
     if ((o.dodgeProgress || 0) > 0) {
@@ -1959,7 +2186,108 @@ export function drawStickmanCharacter(
     ctx.restore();
   }
 
-  if (o.isClone) ctx.globalAlpha *= 0.58;
+  if (pl && !o.isClone && o.isWindingUp) {
+    const cp = Math.max(0, Math.min(1, o.castProgress || 0));
+    const tier = o.castTier || 'opener';
+    const castCol = o.castColor || ctxClassColors[o.classId || 'warrior'] || '#fbbf24';
+    const baseRx = tier === 'awakening' ? 32 : tier === 'finisher' ? 28 : tier === 'combo' ? 25 : 22;
+    const baseRy = Math.round(baseRx * 0.35);
+
+    ctx.save();
+    // Subtle ground fill aura
+    ctx.globalAlpha = 0.14 + cp * 0.2;
+    ctx.fillStyle = castCol;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, baseRx * 0.92, baseRy * 0.92, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Base track ring
+    ctx.globalAlpha = 0.32;
+    ctx.strokeStyle = castCol;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, baseRx, baseRy, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Progress sweep arc
+    if (cp > 0.01) {
+      const yScale = baseRy / baseRx;
+      ctx.save();
+      ctx.scale(1, yScale);
+      ctx.globalAlpha = 0.85 + cp * 0.15;
+      ctx.strokeStyle = castCol;
+      ctx.lineWidth = tier === 'awakening' ? 4 : 3;
+      ctx.beginPath();
+      ctx.arc(0, 1 / yScale, baseRx, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cp);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 1 / yScale, baseRx, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cp);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Converging charge ring
+    const shrink = 1.24 - cp * 0.56;
+    ctx.globalAlpha = 0.45 + cp * 0.45;
+    ctx.strokeStyle = cp > 0.78 ? '#ffffff' : castCol;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, baseRx * shrink, baseRy * shrink, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Tiered rune nodes for finishers & Awakening
+    if (tier === 'awakening' || tier === 'finisher' || tier === 'combo') {
+      const nodeCount = tier === 'awakening' ? 6 : 4;
+      for (let i = 0; i < nodeCount; i++) {
+        const ang = cp * Math.PI * 2.5 + (i * Math.PI * 2) / nodeCount;
+        const nx = Math.cos(ang) * baseRx;
+        const ny = 1 + Math.sin(ang) * baseRy;
+        ctx.globalAlpha = 0.7 + cp * 0.3;
+        ctx.fillStyle = i % 2 === 0 ? '#fffbeb' : castCol;
+        ctx.fillRect(Math.round(nx) - 1, Math.round(ny) - 1, 3, 3);
+      }
+      if (tier === 'awakening') {
+        ctx.globalAlpha = 0.5 + Math.sin(cp * 18) * 0.2;
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(0, 1, baseRx + 5, baseRy + 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  } else if (pl && !o.isClone && (o.castReleaseFlash || 0) > 0) {
+    const rf = Math.max(0, Math.min(1, o.castReleaseFlash || 0));
+    const tier = o.castTier || 'opener';
+    const castCol = o.castColor || ctxClassColors[o.classId || 'warrior'] || '#fbbf24';
+    const baseRx = tier === 'awakening' ? 34 : tier === 'finisher' ? 30 : 25;
+    const expand = 1 + (1 - rf) * 0.72;
+    ctx.save();
+    ctx.globalAlpha = rf * 0.75;
+    ctx.strokeStyle = rf > 0.5 ? '#ffffff' : castCol;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, baseRx * expand, baseRx * 0.35 * expand, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  if (o.isClone) ctx.globalAlpha *= 0.62;
+  if (pl && !o.isClone && o.isSkillRelease && ap > 0 && ap < 0.72) {
+    const auraCol = o.castColor || ctxClassColors[o.classId || 'warrior'] || '#fbbf24';
+    const auraAlpha = ap < 0.35 ? 0.55 : 0.32 * (1 - (ap - 0.35) / 0.37);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = auraAlpha;
+    ctx.fillStyle = auraCol;
+    ctx.beginPath();
+    ctx.ellipse(lx, -16 + uy + iy, 18, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.translate(lx, bob + uy + iy);
   if (!pl && (o.hitFlash || 0) > 0) ctx.rotate(-0.09 * Math.min(1, (o.hitFlash || 0) / 0.17));
   else if (tiltRad !== 0) ctx.rotate(tiltRad);
@@ -1971,6 +2299,53 @@ export function drawStickmanCharacter(
   if (sxScale !== 1 || syScale !== 1) ctx.scale(sxScale, syScale);
   if (!pl) ctx.scale(-1, 1);
   ctx.drawImage(c, -ax * SPX, -fy * SPX, c.width * SPX, c.height * SPX);
+  if (pl && !o.isClone && o.isSkillRelease && ap > 0 && ap < 0.14) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.42 * (1 - ap / 0.14);
+    ctx.drawImage(white(c, `${key}W`), -ax * SPX, -fy * SPX, c.width * SPX, c.height * SPX);
+    ctx.restore();
+  }
+
+  if (pl && !o.isClone && o.isWindingUp && weaponGlowPt) {
+    const cp = Math.max(0, Math.min(1, o.castProgress || 0));
+    const tier = o.castTier || 'opener';
+    const castCol = o.castColor || ctxClassColors[o.classId || 'warrior'] || '#fbbf24';
+    const tierBoost = tier === 'awakening' ? 1.38 : tier === 'finisher' ? 1.22 : tier === 'combo' ? 1.08 : 0.95;
+    const pulse = 0.84 + Math.sin(cp * 24) * 0.16;
+    const gx = Math.round(weaponGlowPt.x);
+    const gy = Math.round(weaponGlowPt.y);
+    const haloR = (10 + cp * 11) * tierBoost * pulse;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const grad = ctx.createRadialGradient(gx, gy, 1, gx, gy, haloR);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.32, castCol);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalAlpha = 0.65 + cp * 0.35;
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(gx, gy, haloR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp pixel 4-point star flare on weapon tip
+    const ray = Math.round((4 + cp * 9) * tierBoost * pulse);
+    ctx.globalAlpha = 0.8 + cp * 0.2;
+    ctx.fillStyle = castCol;
+    ctx.fillRect(gx - ray, gy - 1, ray * 2, 2);
+    ctx.fillRect(gx - 1, gy - ray, 2, ray * 2);
+    if (cp > 0.45) {
+      const dRay = Math.round(ray * 0.55);
+      ctx.fillStyle = '#fffbeb';
+      ctx.fillRect(gx - dRay, gy - 1, dRay * 2, 2);
+      ctx.fillRect(gx - 1, gy - dRay, 2, dRay * 2);
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(gx - 2, gy - 2, 4, 4);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

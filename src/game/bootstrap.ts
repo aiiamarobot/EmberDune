@@ -124,6 +124,7 @@ function startNewGame(): void {
   replaceGameState(createDefaultState());
   runtime.logs = [];
   runtime.skillCooldowns = {};
+  runtime.pendingCast = null;
   runtime.playerBuffs = { spdBonus: 0, spdTimer: 0 };
   saveGame(true);
   EmberWin.closeAll();
@@ -135,6 +136,7 @@ function performHardReset(): void {
   replaceGameState(createDefaultState());
   runtime.logs = [];
   runtime.skillCooldowns = {};
+  runtime.pendingCast = null;
   runtime.playerBuffs = { spdBonus: 0, spdTimer: 0 };
   EmberWin.closeAll();
   startSession(true);
